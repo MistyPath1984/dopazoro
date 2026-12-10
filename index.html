@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>ぞろぞろ大行進</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #1b1530; overflow: hidden; touch-action: none; user-select: none; }
+  html, body { margin: 0; height: 100%; background: #1b1530; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   body { display: flex; align-items: center; justify-content: center; }
   canvas { display: block; background: #222; box-shadow: 0 0 40px #000a; }
 </style>
@@ -87,7 +87,10 @@ function buzz(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch (e
 const keys = {};
 addEventListener('keydown', e => {
   keys[e.code] = true;
+  if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) { togglePause(); return; }
+  if (paused) { if (e.code === 'Space' || e.code === 'Enter') togglePause(); return; }
   if (e.code === 'Space' || e.code === 'Enter') tap();
+  if (e.code === 'KeyF' && !e.repeat) toggleFF();
   if (state === 'play' && mode === 'lane') {
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') setLane(0);
     if (e.code === 'ArrowRight' || e.code === 'KeyD') setLane(1);
@@ -96,12 +99,18 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; });
 let drag = null;
 function toLocal(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; }
-cv.addEventListener('pointerdown', e => {
-  const p = toLocal(e); drag = { off: P.x - p.x }; cv.setPointerCapture(e.pointerId);
+// 画面の左右の余白を押しても効くよう window で受ける
+addEventListener('pointerdown', e => {
+  const p = toLocal(e);
+  if (paused) { togglePause(); return; }
+  const inBtn = B => p.x > B.x && p.x < B.x + B.w && p.y > B.y && p.y < B.y + B.h;
+  if (state === 'play' && inBtn(PAUSE_BTN)) { togglePause(); return; }
+  if (state === 'play' && p.x > FF_BTN.x && p.x < FF_BTN.x + FF_BTN.w && p.y > FF_BTN.y && p.y < FF_BTN.y + FF_BTN.h) { toggleFF(); return; }
+  drag = { off: P.x - p.x };
   if (state === 'play' && mode === 'lane') setLane(p.x < W / 2 ? 0 : 1);
   tap();
 });
-cv.addEventListener('pointermove', e => {
+addEventListener('pointermove', e => {
   if (!drag || state !== 'play') return;
   const p = toLocal(e);
   if (mode === 'lane') setLane(p.x < W / 2 ? 0 : 1);
@@ -112,6 +121,30 @@ function setLane(l) {
   if (P.lane !== l) { P.lane = l; beep(300, 600, 0.06, 'triangle', 0.04); }
   P.tx = LANES[l];
 }
+// 早送り（×1 → ×2 → ×3）。F キー・右下のボタン・パッドの RB
+const FF_BTN = { x: W - 92, y: H - 60, w: 82, h: 34 };
+let ff = 1;
+function toggleFF() { ff = ff % 3 + 1; beep(500 + ff * 200, 900 + ff * 200, 0.06, 'square', 0.04); }
+// ポーズ。左下の武器表示の右のボタン・Esc / P・パッドの START。タブを離れたときも止める
+const PAUSE_BTN = { x: W - 136, y: H - 60, w: 38, h: 34 };
+let paused = false;
+function togglePause() {
+  if (state !== 'play') { paused = false; return; }
+  paused = !paused; drag = null;
+  beep(paused ? 700 : 500, paused ? 350 : 900, 0.08, 'triangle', 0.05);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused) togglePause(); });
+// パッドのボタン：A でスタート、START でスタート・ポーズ、RB で早送り（押した瞬間だけ）
+let padPrev = {};
+function pollPadButtons() {
+  const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(g => g) : null;
+  if (!gp) return;
+  const now = { a: !!gp.buttons[0]?.pressed, start: !!gp.buttons[9]?.pressed, ff: !!gp.buttons[5]?.pressed };
+  if (now.start && !padPrev.start) { if (state === 'play') togglePause(); else tap(); }
+  if (now.a && !padPrev.a) { if (paused) togglePause(); else tap(); }
+  if (now.ff && !padPrev.ff && state === 'play' && !paused) toggleFF();
+  padPrev = now;
+}
 
 // ===== 武器 =====
 const WEP = {
@@ -119,6 +152,7 @@ const WEP = {
   shot:   { name: '散弾銃',   c: '#ff9a3c', ic: '散' },
   laser:  { name: 'レーザー', c: '#ff5cf0', ic: '光' },
   pierce: { name: '貫通弾',   c: '#4dfff0', ic: '貫' },
+  ult:    { name: 'すべてを終わらせるリーサルファイナルプログラマティックやべーウエポンレーザー', c: '#fff', ic: '終' },
 };
 const LV_MUL = [1, 1.5, 2.2];
 
@@ -130,6 +164,7 @@ const P = { x: LANES[0], tx: LANES[0], lane: 0, n: 1, shown: 1, r: 10, fireT: 0,
 let stage, stageT, scroll, speed, maxN, bossSpawned, boss, nextSpawn, spawnIdx, recordShown;
 let gates, blocks, squads, pickups, bullets, ebullets, parts, coins, texts, shouts, banner;
 let superMax = false, ev = null, eventAt = 0, bossQueue = [], ending = null;
+let coinIconX = W - 150;   // HUD のコインの位置（コインが吸い込まれる先）
 let shake, flash, freeze, combo, comboT, comboPop, fever, feverG, score, scoreShown, coinPitch, coinPitchT, gtime = 0;
 
 function reset() {
@@ -150,6 +185,7 @@ function startStage() {
 }
 function tap() {
   if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (ac && ac.state === 'suspended') ac.resume();
   if (state === 'title' || (state === 'over' && stateT > 0.8)) { reset(); state = 'play'; stateT = 0; }
   else if (state === 'end' && stateT > 3) { state = 'title'; stateT = 0; }
 }
@@ -239,6 +275,48 @@ function updateBeam(B, K, dt) {
   }
   if (bm.t > BEAM_CHARGE + BEAM_FIRE) { B.beam = null; B.beamT = K.beam; }
 }
+// すべてを終わらせるリーサルファイナルプログラマティックやべーウエポンレーザー
+// 最終形態の体力が 0 になるか ULT_AT 秒戦い続けると発動。名乗り → 装備 → やけくそ照射 → 撃破
+const ULT_AT = 45, ULT_NAMES = ['すべてを終わらせる', 'リーサルファイナル', 'プログラマティック', 'やべーウエポンレーザー'];
+const ULT_EQUIP = 2.6, ULT_FIRE = 4.2;
+function startUlt(B) {
+  B.ult = { t: 0, step: 0, k: 0, hp0: Math.max(B.hp, B.max * 0.08), prev: [P.weapon, P.wlv] };
+  B.hp = B.ult.hp0; B.beam = null; ebullets = []; freeze = 0.3;
+  banner = { text: '!!!!!', t: 1.2, red: true };
+  beep(80, 1600, ULT_EQUIP, 'sawtooth', 0.06);
+}
+function updateUlt(B, dt) {
+  const U = B.ult; U.t += dt;
+  P.inv = 1; ebullets = []; B.beam = null;
+  while (U.step < ULT_NAMES.length && U.t >= U.step * 0.55) {   // 名乗りを 1 行ずつ
+    shout(ULT_NAMES[U.step], { rainbow: true, size: 40 + U.step * 4, y: 250 + U.step * 62, dur: ULT_EQUIP + 0.5 - U.step * 0.55 });
+    fanfare(400 + U.step * 160); buzz(60); shake = Math.max(shake, 8 + U.step * 4); U.step++;
+  }
+  if (U.t >= ULT_EQUIP && !U.equipped) {
+    U.equipped = true; P.weapon = 'ult'; P.wlv = 3;
+    shout('装備!!!!', { rainbow: true, size: 96, y: 470, dur: 1 });
+    flash = { c: '#fff', t: 0.25 }; confetti(120); fanfare(880); fanfare(1320); freeze = 0.25; buzz(200);
+  }
+  if (U.t < ULT_EQUIP + 0.5) return;
+  // やけくそ照射：体力を削り切るまで、コイン・コンボ・ダメージ表示を出しっぱなし
+  const f = clamp((U.t - ULT_EQUIP - 0.5) / ULT_FIRE, 0, 1);
+  if (!U.firing) { U.firing = true; beep(60, 30, ULT_FIRE, 'sawtooth', 0.14); beep(1200, 2400, ULT_FIRE, 'square', 0.03); shout('ｷｭｲｨｨｨﾝ!!!!', { rainbow: true, size: 70, y: 200, dur: 1.2 }); }
+  B.hp = U.hp0 * (1 - f); B.hit = 0.05; shake = Math.max(shake, 16);
+  U.k -= dt;
+  if (U.k <= 0) {
+    U.k = 0.1;
+    const sx = X(B.x, B.y) + rand(-90, 90), sy = Y(B.y) - 80 * S(B.y) + rand(-60, 40);
+    texts.push({ x: sx, y: sy, s: '−' + fmt(nice(U.hp0 * rand(0.02, 0.09))), t: 0.8, good: false });
+    burst(sx, sy, rainbow(Math.random()), 12); spillCoins(sx, sy, 3, coinValue()); addCombo(2);
+    beep(rand(300, 1800), rand(80, 400), 0.08, pick(['square', 'sawtooth']), 0.04);
+    if (Math.random() < 0.3) { confetti(20); flash = { c: rainbow(Math.random(), 70).replace(')', ',0.25)').replace('hsl', 'hsla'), t: 0.08 }; }
+  }
+  if (f >= 1) {
+    B.ult = null; B.ultDone = true; B.hp = 0;
+    P.weapon = U.prev[0]; P.wlv = U.prev[1];
+    shout('完全勝利!!!!!', { rainbow: true, size: 76, y: 560, dur: 2.4 }); confetti(200); coinShower(60);
+  }
+}
 function spawnBoss(kind = 'normal') {
   const K = BOSS[kind];
   const hp = nice(Math.max(30, P.n * (4 + stage * 0.5) * K.hp));
@@ -306,7 +384,7 @@ function applyEff(e) {
 }
 // 作者名をデデーン！！！！
 function finale() {
-  state = 'end'; stateT = 0; ending = null;
+  state = 'end'; stateT = 0; ending = null; P.shown = P.n;
   shake = 26; flash = { c: '#fff', t: 0.35 }; confetti(220); buzz(400);
   beep(98, 92, 0.35, 'sawtooth', 0.14); beep(196, 184, 0.35, 'square', 0.06);
   beep(73, 69, 1.2, 'sawtooth', 0.16, 0.42); beep(147, 139, 1.2, 'square', 0.07, 0.42);
@@ -334,7 +412,9 @@ function updateEvent(dt) {
 
 // ===== ごほうび演出 =====
 function shout(s, o = {}) {
-  shouts.push({ s, t: 0, dur: o.dur || 1.1, size: o.size || 56, color: o.color || '#ffe14d', rainbow: o.rainbow, y: o.y || 380 });
+  let y = o.y || 380;
+  if (!o.y) while (shouts.some(h => Math.abs(h.y - y) < 50 && h.t < h.dur * 0.7)) y += 64;   // 同時に出たら下へずらす
+  shouts.push({ s, t: 0, dur: o.dur || 1.1, size: o.size || 56, color: o.color || '#ffe14d', rainbow: o.rainbow, y });
 }
 function addCombo(k = 1) {
   const before = combo;
@@ -379,22 +459,26 @@ function setWeapon(w) {
 }
 // 自軍の数の変化
 function changeN(nv, label, good) {
-  P.n = clamp(Math.floor(nv), ending ? 1 : 0, TOP_N);   // 上限で頭打ち（Infinity だけ避ける）。スタッフロール中は全滅しない
+  // 上限で頭打ち（Infinity だけ避ける）。スタッフロール中と、始まってすぐ（STAGE 1 の 15 秒）は全滅しない
+  const floor = ending || (stage === 1 && stageT < 15) ? 1 : 0;
+  P.n = clamp(Math.floor(nv), floor, TOP_N);
   maxN = Math.max(maxN, P.n);
   const sx = X(P.x, PY), sy = Y(PY) - P.r * 0.4 - 60;
   texts.push({ x: sx, y: sy, s: label, t: 1, good });
   if (good) { beep(500, 1400, 0.18, 'square', 0.05); burst(sx, Y(PY), '#7ef', 14); }
   else { beep(300, 70, 0.25, 'sawtooth', 0.06); shake = 10; flash = { c: '#f003', t: 0.2 }; burst(sx, Y(PY), '#f55', 14); buzz(30); }
   if (best > 0 && !recordShown && maxN > best) { recordShown = true; shout('NEW RECORD!!', { rainbow: true, y: 470 }); fanfare(780); confetti(40); }
-  if (P.n <= 0) gameOver();
+  if (P.n <= 0 && state === 'play') gameOver();
 }
 function saveBest() {
   if (maxN > best) best = maxN;
   if (score > bestScore) bestScore = score;
   try { localStorage.setItem('zorozoro_best', String(best)); localStorage.setItem('zorozoro_bestscore', String(bestScore)); } catch (e) {}
 }
+let newBest = false;
 function gameOver() {
   state = 'over'; stateT = 0;
+  newBest = maxN > best;
   saveBest();
   beep(400, 40, 1.0, 'sawtooth', 0.08);
 }
@@ -451,7 +535,7 @@ function update(dt) {
     c.t += dt;
     if (c.t < 0.35) { c.x += c.vx * dt; c.y += c.vy * dt; c.vy += 900 * dt; }
     else {
-      const tx = W - 150, ty = 28, k = Math.min(1, dt * (6 + c.t * 14));
+      const tx = coinIconX, ty = 28, k = Math.min(1, dt * (6 + c.t * 14));
       c.x += (tx - c.x) * k; c.y += (ty - c.y) * k;
       if (Math.hypot(tx - c.x, ty - c.y) < 14) { c.done = true; addScore(c.v); coinSound(); }
     }
@@ -605,6 +689,10 @@ function update(dt) {
       if (p.kind === 'coin') {
         addScore(coinValue() * 2); coinSound(); addCombo(1);
         burst(X(p.x, p.y), Y(p.y) - 20, '#ffd84d', 5);
+      } else if (p.kind === 'ally') {   // ラスボス戦の援軍
+        const v = nice(Math.max(5, P.n * rand(0.4, 0.7)));
+        changeN(P.n + v, '援軍 +' + fmt(v), true); addCombo(3);
+        shout('援軍到着!!', { color: '#7fe0ff', size: 50 }); fanfare(620);
       } else setWeapon(p.w);
     }
   }
@@ -668,16 +756,32 @@ function updateBoss(dt, ldmg, inLaser) {
     if (B.t > 2.4 && state === 'play') bossDefeated();
     return;
   }
-  B.y += (B.y < 120 ? 260 : 6 + stage) * dt;
+  if (B.y < 120 && !B.ht) B.y += 260 * dt;   // まず奥から出てくる
+  else if (B.kind !== 'normal') {   // ラスボス3連戦：近づいたり離れたり（ゴリ押しで抜けられない）
+    B.ht = (B.ht || 0) + dt;
+    B.y = 270 - Math.cos(B.ht * 0.55) * 150;   // 120〜420 を行き来
+  } else B.y += (6 + stage) * dt;
   B.x = W / 2 + Math.sin(B.t * K.sway) * 150;
   for (const b of bullets) if (Math.abs(b.x - B.x) < 160 && Math.abs(b.y - B.y) < 60 && hitB(b, B)) { B.hp -= b.dmg; B.hit = 0.05; }
   if (inLaser(B.x - 160, B.x + 160)) { B.hp -= ldmg; B.hit = 0.05; }
+  // 最終形態：体力 0 か、長く戦い続けたら究極兵器でトドメ
+  if (B.kind === 'final' && !B.ult && !B.ultDone && (B.hp <= 0 || B.t > ULT_AT)) startUlt(B);
+  if (B.ult) { updateUlt(B, dt); if (B.ult) return; }
   // 体力 10% ごとにコインを吐く
   while (B.hp > 0 && B.hp < B.max * B.spill) {
     B.spill -= 0.1; killReward(X(B.x, B.y), Y(B.y) - 80 * S(B.y), 10);
   }
   if (B.y > 60) {
     B.aimT -= dt; B.ringT -= dt;
+    // ラスボス戦はときどき援軍と武器が流れてくる
+    if (B.kind !== 'normal') {
+      B.supT = (B.supT ?? 4) - dt;
+      if (B.supT <= 0) {
+        B.supT = rand(5, 8);
+        const x = rand(60, W - 60);
+        pickups.push(Math.random() < 0.55 ? { kind: 'ally', x, y: FAR } : { kind: 'weapon', w: randWeapon(), x, y: FAR });
+      }
+    }
     if (B.aimT <= 0) {
       B.aimT = Math.max(0.7, 1.3 - stage * 0.07);
       const a = Math.atan2(PY - B.y, P.x - B.x), n = K.aim || (stage >= 3 ? 5 : 3);
@@ -692,8 +796,8 @@ function updateBoss(dt, ldmg, inLaser) {
       }
       beep(220, 110, 0.15, 'square', 0.03);
     }
-    // 首振りの連射（真ラスボス以降）。4 秒のうち 2.5 秒だけ撃つ
     if (K.beam) updateBeam(B, K, dt);
+    // 首振りの連射（真ラスボス以降）。4 秒のうち 2.5 秒だけ撃つ
     if (K.spiral && !B.beam && B.t % 4 < 2.5) {
       B.spiralT -= dt;
       if (B.spiralT <= 0) {
@@ -714,7 +818,7 @@ function updateBoss(dt, ldmg, inLaser) {
     coinShower(50); confetti(100); addCombo(10);
     banner = { text: B.kind === 'normal' ? 'STAGE CLEAR!' : B.kind === 'final' ? 'ALL CLEAR!!!' : '撃破!!', t: 2.2 };
     if (!B.damaged) { changeN(P.n * 2, 'PERFECT ×2', true); shout('PERFECT!! ×2', { rainbow: true, size: 64, y: 470, dur: 1.8 }); }
-  } else if (B.y + 60 > PY - P.r * 0.4) {
+  } else if (B.kind === 'normal' && B.y + 60 > PY - P.r * 0.4) {
     const loss = Math.ceil(B.hp); B.hp = 0; B.dead = true; B.t = 0; ebullets = [];
     changeN(P.n - loss, '−' + fmt(loss), false);
     if (P.n > 0) banner = { text: 'ゴリ押し突破!', t: 2 };
@@ -722,9 +826,22 @@ function updateBoss(dt, ldmg, inLaser) {
 }
 
 // ===== 描画 =====
-function rr(x, y, w, h, r) { cx.beginPath(); cx.roundRect(x, y, w, h, Math.max(0, r)); }
-function txt(s, x, y, size, fill, stroke = '#000', lw = 6, align = 'center') {
-  cx.font = `900 ${size}px "Arial Black", "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif`;
+function rr(x, y, w, h, r) {
+  r = clamp(r, 0, Math.min(Math.abs(w), Math.abs(h)) / 2);
+  cx.beginPath();
+  if (cx.roundRect) { cx.roundRect(x, y, w, h, r); return; }
+  // roundRect の無い古いブラウザ向け
+  cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r);
+  cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath();
+}
+const FONT = size => `900 ${size}px "Arial Black", "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif`;
+// maxW を渡すと、はみ出す長さのときだけ文字を縮める
+function txt(s, x, y, size, fill, stroke = '#000', lw = 6, align = 'center', maxW = 0) {
+  cx.font = FONT(size);
+  if (maxW > 0) {
+    const w = cx.measureText(s).width;
+    if (w > maxW) { const k = maxW / w; size *= k; lw *= k; cx.font = FONT(size); }
+  }
   cx.textAlign = align; cx.textBaseline = 'middle';
   if (stroke) { cx.lineWidth = lw; cx.strokeStyle = stroke; cx.lineJoin = 'round'; cx.strokeText(s, x, y); }
   cx.fillStyle = fill; cx.fillText(s, x, y);
@@ -818,7 +935,7 @@ function gateLabel(g, now) {
   }
   const v = Math.round(g.v); return (v >= 0 ? '+' : '−') + fmt(Math.abs(v));
 }
-function drawStaff(g, row, now) {
+function drawStaff(g, row) {
   if (g.broken) return;
   const yp = row.y + 50, s = S(yp), good = effGood(g.eff);
   const x0 = X(g.x, yp), x1 = X(g.x + g.w, yp), yb = Y(yp), hgt = 130 * s, top = yb - hgt, mid = (x0 + x1) / 2;
@@ -828,10 +945,10 @@ function drawStaff(g, row, now) {
   rr(x0, top, x1 - x0, hgt * 0.8, 10 * s);
   cx.fillStyle = g.hit ? '#ffffffcc' : g.locked ? '#555a' : good ? '#1b2a6bdd' : '#6b1b2add'; cx.fill();
   cx.lineWidth = 4 * s; cx.strokeStyle = good ? '#7fd0ff' : '#ff8aa0'; cx.stroke();
-  txt(g.role, mid, top + hgt * 0.14, 15 * s, '#ffe14d', '#000', 4 * s);
-  const ns = Math.min(30, 30 * 8 / Math.max(5, g.name.length));   // 長い名前は小さく
-  txt(g.name, mid, top + hgt * 0.36, ns * s, '#fff', '#000', 5 * s);
-  txt(effLabel(g.eff), mid, top + hgt * 0.62, 26 * s, good ? '#7fffb0' : '#ff6b7f', '#000', 5 * s);
+  const iw = (x1 - x0) * 0.9;
+  txt(g.role, mid, top + hgt * 0.12, 15 * s, '#ffe14d', '#000', 4 * s, 'center', iw);
+  txt(g.name, mid, top + hgt * 0.32, 28 * s, '#fff', '#000', 5 * s, 'center', iw);
+  txt(effLabel(g.eff), mid, top + hgt * 0.58, 40 * s, good ? '#7fffb0' : '#ff6b7f', '#000', 6 * s, 'center', iw);
   cx.fillStyle = '#0008'; cx.fillRect(x0 + 10 * s, top + hgt * 0.74, (x1 - x0) - 20 * s, 4 * s);
   cx.fillStyle = '#fff'; cx.fillRect(x0 + 10 * s, top + hgt * 0.74, ((x1 - x0) - 20 * s) * Math.max(0, g.hp / g.max), 4 * s);
   cx.globalAlpha = 1;
@@ -839,7 +956,7 @@ function drawStaff(g, row, now) {
 function drawGateRow(row, now) {
   const yp = row.y + 50, s = S(yp), a0 = fade(yp);
   for (const g of row.g) {
-    if (g.op === 'staff') { drawStaff(g, row, now); continue; }
+    if (g.op === 'staff') { drawStaff(g, row); continue; }
     const good = g.op === 'x' || g.op === 'weapon' || (g.op === 'add' && g.v >= 0);
     const x0 = X(g.x, yp), x1 = X(g.x + g.w, yp), yb = Y(yp), hgt = 130 * s, top = yb - hgt;
     let fill = good ? '#2aa8ffbb' : '#ff3355bb', edge = good ? '#bfe8ff' : '#ffc0cc';
@@ -855,13 +972,13 @@ function drawGateRow(row, now) {
     rr(x0, top, x1 - x0, hgt * 0.78, 10 * s); cx.fillStyle = fill; cx.fill();
     cx.lineWidth = 4 * s; cx.strokeStyle = edge; cx.stroke();
     cx.globalAlpha = a0 * (g.taken ? 0.25 : 1);
-    const mid = (x0 + x1) / 2;
+    const mid = (x0 + x1) / 2, iw = (x1 - x0) * 0.9;
     if (g.op === 'weapon') {
-      txt(WEP[g.wp].ic, mid, top + hgt * 0.24, 34 * s, '#fff', '#0008', 5 * s);
-      txt(gateLabel(g, now), mid, top + hgt * 0.56, 26 * s, '#fff', '#0008', 5 * s);
+      txt(WEP[g.wp].ic, mid, top + hgt * 0.24, 34 * s, '#fff', '#000', 6 * s);
+      txt(gateLabel(g, now), mid, top + hgt * 0.56, 26 * s, '#fff', '#000', 6 * s, 'center', iw);
       if (P.weapon === g.wp && P.wlv < 3) txt('Lv UP', mid, top - 14 * s, 20 * s, '#ffe14d', '#000', 4 * s);
     } else {
-      txt((g.op === 'roul' && !g.res ? '？' : '') + gateLabel(g, now), mid, top + hgt * 0.4, 48 * s, '#fff', '#0007', 6 * s);
+      txt((g.op === 'roul' && !g.res ? '？' : '') + gateLabel(g, now), mid, top + hgt * 0.4, 48 * s, '#fff', g.op === 'roul' ? '#000' : '#0007', (g.op === 'roul' ? 8 : 6) * s, 'center', iw);
     }
     if (g.locked) {
       cx.strokeStyle = '#ff2040'; cx.lineWidth = 8 * s;
@@ -878,7 +995,7 @@ function drawBlock(bl) {
   const fx0 = X(bl.x, y1), fx1 = X(bl.x + bl.w, y1), fy = Y(y1);
   quad([fx0, fy - hg * s1, fx1, fy - hg * s1, fx1, fy, fx0, fy], bl.hit ? '#fff' : '#e08a2e'); // 正面
   cx.strokeStyle = '#7a3f0a'; cx.lineWidth = 3 * s1; cx.strokeRect(fx0, fy - hg * s1, fx1 - fx0, hg * s1);
-  txt(fmt(Math.ceil(bl.hp)), (fx0 + fx1) / 2, fy - hg * s1 * 0.5, Math.max(9, 32 * s1), '#fff', '#5a2a00', 5 * s1);
+  txt(fmt(Math.ceil(bl.hp)), (fx0 + fx1) / 2, fy - hg * s1 * 0.5, Math.max(9, 32 * s1), '#fff', '#5a2a00', 5 * s1, 'center', (fx1 - fx0) * 0.92);
   cx.globalAlpha = 1;
 }
 function drawSquad(s, now) {
@@ -893,13 +1010,16 @@ function drawSquad(s, now) {
   }
   crowd(s.x, s.y, s.m, s.hit ? '#fff' : '#e8344a', now + s.ph, 100);
   const sc = S(s.y);
-  txt(fmt(Math.ceil(s.m)), X(s.x, s.y), Y(s.y) - s.r * 0.45 * sc - 34 * sc, Math.max(9, 30 * sc), '#fff', '#a00', 5 * sc);
+  txt(fmt(Math.ceil(s.m)), X(s.x, s.y), Y(s.y) - s.r * 0.45 * sc - 34 * sc, Math.max(9, 30 * sc), '#fff', '#a00', 5 * sc, 'center', 220 * sc);
   cx.globalAlpha = 1;
 }
 function drawPickup(p, now) {
   const s = S(p.y), x = X(p.x, p.y), y = Y(p.y) - 24 * s;
   cx.globalAlpha = fade(p.y);
-  if (p.kind === 'coin') {
+  if (p.kind === 'ally') {   // 援軍：青い小隊と「援軍」の札
+    crowd(p.x, p.y, 7, '#33b5ff', now + p.x, 7);
+    txt('援軍', x, Y(p.y) - 46 * s, Math.max(9, 24 * s), '#fff', '#1478d4', 5 * s);
+  } else if (p.kind === 'coin') {
     const w = Math.abs(Math.cos(now * 5 + p.y * 0.02)) * 12 * s + 2 * s;
     cx.fillStyle = '#ffd84d'; cx.beginPath(); cx.ellipse(x, y, w, 12 * s, 0, 0, 7); cx.fill();
     cx.strokeStyle = '#c89000'; cx.lineWidth = 2 * s; cx.stroke();
@@ -968,6 +1088,37 @@ function drawBeam(B, now) {
     cx.globalAlpha = 1;
   }
 }
+// 究極兵器：装備中は自軍が虹色に光り、照射中は太い虹のレーザーと、四方八方に振り回すやけくそ光線
+function drawUlt(B, now) {
+  const U = B.ult, px = X(P.x, PY), py = Y(PY) - 20;
+  if (U.t >= ULT_EQUIP) {
+    cx.globalAlpha = 0.6; cx.strokeStyle = rainbow(now * 3); cx.lineWidth = 8;
+    cx.beginPath(); cx.arc(px, py, P.r + 20 + Math.sin(now * 30) * 6, 0, 7); cx.stroke(); cx.globalAlpha = 1;
+  }
+  if (!U.firing) return;
+  const bx = X(B.x, B.y), by = Y(B.y) - 80 * S(B.y);
+  // やけくそ光線（画面のあちこちへ）
+  cx.lineCap = 'round';
+  for (let k = 0; k < 7; k++) {
+    const a = -Math.PI / 2 + Math.sin(now * (5 + k) + k * 1.7) * 1.3;
+    cx.globalAlpha = 0.45; cx.strokeStyle = rainbow(now * 2 + k / 7); cx.lineWidth = 14 + k * 2;
+    cx.beginPath(); cx.moveTo(px, py); cx.lineTo(px + Math.cos(a) * 900, py + Math.sin(a) * 900); cx.stroke();
+  }
+  // 本命の極太レーザー（ボスへ）
+  const w = 70 + Math.sin(now * 40) * 14;
+  for (const [lw, c, al] of [[w * 2.2, rainbow(now * 4), 0.5], [w, rainbow(now * 4 + 0.5), 0.8], [w * 0.4, '#fff', 1]]) {
+    cx.globalAlpha = al; cx.strokeStyle = c; cx.lineWidth = lw;
+    cx.beginPath(); cx.moveTo(px, py); cx.lineTo(bx, by); cx.stroke();
+  }
+  // 稲妻
+  cx.globalAlpha = 0.9; cx.strokeStyle = '#fff'; cx.lineWidth = 3;
+  for (let k = 0; k < 4; k++) {
+    cx.beginPath(); cx.moveTo(px, py);
+    for (let i = 1; i <= 8; i++) { const u = i / 8; cx.lineTo(px + (bx - px) * u + rand(-40, 40), py + (by - py) * u + rand(-20, 20)); }
+    cx.stroke();
+  }
+  cx.lineCap = 'butt'; cx.globalAlpha = 0.12; cx.fillStyle = rainbow(now * 5); cx.fillRect(0, 0, W, H); cx.globalAlpha = 1;
+}
 function drawBullets(now) {
   const fv = fever > 0;
   for (const b of bullets) {
@@ -1008,9 +1159,10 @@ function drawPlayer(now) {
   const label = fmt(Math.round(P.shown));
   cx.font = '900 28px "Arial Black", sans-serif';
   const lw = cx.measureText(label).width + 24, ly = sy - P.r * 0.5 - 50;
-  cx.fillStyle = fv ? rainbow(now, 45) : '#1478d4'; rr(sx - lw / 2, ly - 18, lw, 36, 18); cx.fill();
+  const bx = clamp(sx, lw / 2 + 4, W - lw / 2 - 4);   // 端に寄っても吹き出しは画面内
+  cx.fillStyle = fv ? rainbow(now, 45) : '#1478d4'; rr(bx - lw / 2, ly - 18, lw, 36, 18); cx.fill();
   cx.beginPath(); cx.moveTo(sx - 8, ly + 16); cx.lineTo(sx + 8, ly + 16); cx.lineTo(sx, ly + 26); cx.fill();
-  txt(label, sx, ly + 1, 26, '#fff', null);
+  txt(label, bx, ly + 1, 26, '#fff', null);
 }
 
 function draw() {
@@ -1034,6 +1186,7 @@ function draw() {
   drawPlayer(now);
   for (const it of front) it[1]();
   if (boss && boss.beam && !boss.dead) drawBeam(boss, now);
+  if (boss && boss.ult) drawUlt(boss, now);
 
   // 粒・コイン・文字
   for (const p of parts) {
@@ -1043,7 +1196,11 @@ function draw() {
   }
   cx.globalAlpha = 1;
   for (const c of coins) { cx.fillStyle = '#ffd84d'; cx.beginPath(); cx.arc(c.x, c.y, 6, 0, 7); cx.fill(); cx.strokeStyle = '#c89000'; cx.lineWidth = 2; cx.stroke(); }
-  for (const t of texts) { cx.globalAlpha = Math.min(1, t.t * 2); txt(t.s, t.x, t.y, 40, t.good ? '#7fffb0' : '#ff6b7f', '#000', 7); }
+  for (const t of texts) {
+    cx.globalAlpha = Math.min(1, t.t * 2);
+    cx.font = FONT(40); const w = Math.min(W - 20, cx.measureText(t.s).width);   // 画面の端で切れないよう寄せる
+    txt(t.s, clamp(t.x, w / 2 + 10, W - w / 2 - 10), t.y, 40, t.good ? '#7fffb0' : '#ff6b7f', '#000', 7, 'center', W - 20);
+  }
   cx.globalAlpha = 1;
   cx.restore();
 
@@ -1059,54 +1216,71 @@ function draw() {
     const k = sh.t / sh.dur, sc = k < 0.15 ? 0.3 + k / 0.15 : k < 0.25 ? 1.3 - (k - 0.15) * 3 : 1;
     cx.save(); cx.globalAlpha = k > 0.75 ? (1 - k) * 4 : 1;
     cx.translate(W / 2, sh.y - k * 30); cx.rotate(Math.sin(sh.t * 20) * 0.03); cx.scale(sc, sc);
-    txt(sh.s, 0, 0, sh.size, sh.rainbow ? rainbow(now * 2) : sh.color, '#000', 10);
+    txt(sh.s, 0, 0, sh.size, sh.rainbow ? rainbow(now * 2) : sh.color, '#000', 10, 'center', W - 40);
     cx.restore();
+  }
+  if (paused) {
+    cx.fillStyle = '#000a'; cx.fillRect(0, 0, W, H);
+    txt('PAUSE', W / 2, 380, 64, '#fff', '#000', 10);
   }
   if (state === 'over') drawOver(now);
   if (state === 'end') drawEnd(now);
 }
 function drawHUD(now) {
   cx.fillStyle = '#0006'; cx.fillRect(0, 0, W, 60);
-  txt('STAGE ' + stage, 12, 20, 18, '#fff', '#000', 4, 'left');
-  txt('最大 ' + fmt(maxN), 12, 44, 14, '#bdf', '#000', 4, 'left');
-  // コイン
-  cx.fillStyle = '#ffd84d'; cx.beginPath(); cx.arc(W - 150, 28, 11, 0, 7); cx.fill(); cx.strokeStyle = '#c89000'; cx.lineWidth = 3; cx.stroke();
-  const pop = coinPitchT > 0 ? 1.12 : 1;
-  cx.save(); cx.translate(W - 134, 28); cx.scale(pop, pop);
-  txt(fmt(Math.round(scoreShown)), 0, 0, 24, '#ffe14d', '#000', 5, 'left'); cx.restore();
+  txt(ending ? 'STAFF ROLL' : 'STAGE ' + stage, 12, 20, 18, '#fff', '#000', 4, 'left', 108);
+  txt('最大 ' + fmt(maxN), 12, 44, 15, '#bdf', '#000', 4, 'left', 100);
+  // コイン（右寄せ。長い単位は縮める）
+  const pop = coinPitchT > 0 ? 1.12 : 1, cs = fmt(Math.round(scoreShown));
+  cx.font = FONT(24); const cw = Math.min(140, cx.measureText(cs).width);
+  coinIconX = W - 14 - cw - 16;
+  cx.fillStyle = '#ffd84d'; cx.beginPath(); cx.arc(coinIconX, 28, 11, 0, 7); cx.fill(); cx.strokeStyle = '#c89000'; cx.lineWidth = 3; cx.stroke();
+  cx.save(); cx.translate(W - 14, 28); cx.scale(pop, pop);
+  txt(cs, 0, 0, 24, '#ffe14d', '#000', 5, 'right', 140); cx.restore();
   // ボスまでの進み具合
   if (state === 'play' && !ending) {
     const pr = clamp(stageT / STAGE_LEN, 0, 1);
-    cx.fillStyle = '#0008'; rr(130, 24, 150, 8, 4); cx.fill();
-    cx.fillStyle = '#ffe14d'; rr(130, 24, 150 * pr, 8, 4); cx.fill();
-    txt('BOSS', 286, 28, 11, '#ff6080', '#000', 3, 'left');
+    cx.fillStyle = '#0008'; rr(116, 24, 140, 8, 4); cx.fill();
+    cx.fillStyle = '#ffe14d'; rr(116, 24, 140 * pr, 8, 4); cx.fill();
+    txt('BOSS', 261, 28, 13, '#ff6080', '#000', 3, 'left');
   }
   // コンボ
   if (combo >= 2) {
     const s = 1 + comboPop * 0.5;
-    cx.save(); cx.translate(W - 60, 120); cx.scale(s, s); cx.rotate(0.08);
+    cx.save(); cx.translate(W - 60, 150); cx.scale(s, s); cx.rotate(0.08);
     txt(combo + '', 0, 0, 44, combo >= 50 ? rainbow(now * 2) : '#fff', '#e8344a', 8);
     txt('COMBO', 0, 30, 16, '#ffe14d', '#000', 4); cx.restore();
-    cx.fillStyle = '#fff8'; cx.fillRect(W - 100, 158, 80 * (comboT / 2.6), 4);
+    cx.fillStyle = '#fff8'; cx.fillRect(W - 100, 188, 80 * (comboT / 2.6), 4);
   }
   // ボス体力
   if (boss && !boss.dead) {
     const w = 260;
     cx.fillStyle = '#0008'; rr(W / 2 - w / 2, 70, w, 16, 8); cx.fill();
     cx.fillStyle = '#ff4060'; rr(W / 2 - w / 2, 70, w * Math.max(0, boss.hp / boss.max), 16, 8); cx.fill();
-    txt(BOSS[boss.kind].name + ' ' + fmt(Math.ceil(boss.hp)), W / 2, 98, 16, '#fff', '#000', 4);
+    txt(BOSS[boss.kind].name + ' ' + fmt(Math.ceil(boss.hp)), W / 2, 98, 16, '#fff', '#000', 4, 'center', 300);
   }
   // 武器・フィーバーゲージ
   const wp = WEP[P.weapon];
   rr(10, H - 58, 150, 30, 15); cx.fillStyle = '#0008'; cx.fill();
   txt(wp.ic, 30, H - 43, 18, wp.c, '#000', 4);
-  txt(wp.name + (P.weapon !== 'normal' ? ' Lv' + P.wlv : ''), 48, H - 43, 15, '#fff', '#000', 4, 'left');
+  const wn = P.weapon === 'ult' ? wp.name : wp.name + (P.weapon !== 'normal' ? ' Lv' + P.wlv : '');
+  txt(wn, 48, H - 43, 15, P.weapon === 'ult' ? rainbow(now * 3) : '#fff', '#000', 4, 'left', 106);
   const fv = fever > 0, g = fv ? fever / 7 : feverG / 100;
   rr(10, H - 22, W - 20, 12, 6); cx.fillStyle = '#0008'; cx.fill();
   rr(10, H - 22, (W - 20) * g, 12, 6); cx.fillStyle = fv ? rainbow(now * 2) : '#ff7ad9'; cx.fill();
-  txt(superMax ? 'SUPER MAX FEVER!!!!!' : fv ? 'FEVER!!' : 'FEVER', W / 2, H - 16, 11, '#fff', '#000', 3);
+  txt(superMax ? 'SUPER MAX FEVER!!!!!' : fv ? 'FEVER!!' : 'FEVER', W / 2, H - 16, 13, '#fff', '#000', 3);
+  // 早送りボタン
+  if (state === 'play') {
+    const B = FF_BTN;
+    rr(B.x, B.y, B.w, B.h, 17); cx.fillStyle = ff > 1 ? '#ff7ad9' : '#0008'; cx.fill();
+    cx.lineWidth = 2; cx.strokeStyle = '#fff8'; cx.stroke();
+    txt('▶▶ ×' + ff, B.x + B.w / 2, B.y + B.h / 2 + 1, 17, '#fff', '#000', 4);
+    const Q = PAUSE_BTN;
+    rr(Q.x, Q.y, Q.w, Q.h, 17); cx.fillStyle = '#0008'; cx.fill(); cx.stroke();
+    cx.fillStyle = '#fff'; cx.fillRect(Q.x + 13, Q.y + 10, 4, 14); cx.fillRect(Q.x + 21, Q.y + 10, 4, 14);
+  }
   if (superMax) {
-    cx.save(); cx.translate(W / 2, 182); cx.rotate(Math.sin(now * 6) * 0.04);
+    cx.save(); cx.translate(W / 2, 222); cx.rotate(Math.sin(now * 6) * 0.04);
     txt('スーパーマックスフィーバー中！！！！！', 0, 0, 20 + Math.sin(now * 10) * 2, rainbow(now * 3), '#000', 5); cx.restore();
   }
 }
@@ -1118,7 +1292,7 @@ function drawTitle(t) {
   cx.restore();
   if (best) txt('ベスト ' + fmt(best) + '人 / ' + fmt(bestScore) + 'コイン', W / 2, 300, 16, '#fff', '#000', 4);
   if (Math.sin(t * 6) > -0.3) txt('タップでスタート', W / 2, 720, 30, '#ffe14d', '#000', 7);
-  txt('移動：左右タップ・ドラッグ / ←→ / パッド', W / 2, 760, 14, '#fff', '#000', 4);
+  txt('移動：左右タップ・ドラッグ / ←→ / パッド', W / 2, 760, 17, '#fff', '#000', 4, 'center', W - 20);
   txt('※実際のゲーム画面です', W - 10, H - 12, 12, '#fff9', null, 0, 'right');
 }
 function drawOver(t) {
@@ -1127,7 +1301,7 @@ function drawOver(t) {
   txt('最大 ' + fmt(maxN) + ' 人', W / 2, 290, 40, '#fff', '#000', 8);
   txt('コイン ' + fmt(score), W / 2, 342, 30, '#ffe14d', '#000', 6);
   txt('STAGE ' + stage + ' まで到達', W / 2, 388, 22, '#ddd', '#000', 5);
-  if (maxN >= best) txt('ベスト更新！', W / 2, 436, 30, rainbow(t * 2), '#000', 6);
+  if (newBest) txt('ベスト更新！', W / 2, 436, 30, rainbow(t * 2), '#000', 6);
   else txt('ベスト ' + fmt(best) + ' 人', W / 2, 436, 22, '#ffe14d', '#000', 5);
   txt('99%の人がここで負けます', W / 2, 510, 22, '#fff', '#e8344a', 6);
   if (stateT > 0.8 && Math.sin(stateT * 6) > -0.3) txt('タップでもう一回', W / 2, 640, 30, '#ffe14d', '#000', 7);
@@ -1138,15 +1312,26 @@ function drawEnd(t) {
   const hit = (t0, k) => { const u = clamp((stateT - t0) / 0.12, 0, 1); return 1 + (1 - u) * k; };
   const sc = stateT < 0.42 ? hit(0, 2.2) * 0.8 : hit(0.42, 0.9);
   cx.save(); cx.translate(W / 2, 360); cx.rotate(-0.05); cx.scale(sc, sc);
-  txt(AUTHOR, 0, 0, 56, stateT < 0.42 ? '#fff' : rainbow(t * 0.8), '#000', 12);
+  txt('作者：' + AUTHOR, 0, 0, 56, stateT < 0.42 ? '#fff' : rainbow(t * 0.8), '#000', 12, 'center', W - 30);
   cx.restore();
+  // 最後の人数とコイン
+  if (stateT > 1.2) {
+    cx.globalAlpha = clamp((stateT - 1.2) * 3, 0, 1);
+    txt(fmt(P.n) + ' 人', W / 2, 470, 44, '#fff', '#000', 8, 'center', W - 40);
+    txt('コイン ' + fmt(score), W / 2, 522, 26, '#ffe14d', '#000', 6, 'center', W - 40);
+    cx.globalAlpha = 1;
+  }
 }
 
 // ===== ループ =====
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  update(dt); draw();
+  const dt = clamp((now - last) / 1000, 0, 0.05); last = now;
+  pollPadButtons();
+  if (state !== 'play') paused = false;
+  const steps = paused ? 0 : state === 'play' ? ff : 1;   // 早送りは更新を回数ぶん回す
+  for (let i = 0; i < steps; i++) update(dt);
+  draw();
   requestAnimationFrame(loop);
 }
 reset(); state = 'title';
