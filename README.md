@@ -1,6 +1,10 @@
 # ぞろぞろ大行進
 
-`index.html` をブラウザで開くと遊べます。インストール不要。
+## [▶ ブラウザで遊ぶ](https://mistypath1984.github.io/dopazoro/)
+
+[![プレイ画面](play.gif)](https://mistypath1984.github.io/dopazoro/)
+
+PC・スマホのブラウザでそのまま遊べます。インストール不要。
 
 ## 操作
 - 移動：左右タップ・ドラッグ / ←→（A・D） / ゲームパッド
